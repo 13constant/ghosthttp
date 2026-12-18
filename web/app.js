@@ -79,8 +79,11 @@ async function refresh(force=false) {
     $('#clear').disabled = !state.entries.length
     const old = $('#method').value
     const methods = new Set(['GET','POST','PUT','PATCH','DELETE',...state.entries.map(e=>e.method)])
-    $('#method').replaceChildren(new Option('Method',''),...[...methods].map(m=>new Option(m,m)))
-    if(methods.has(old)) $('#method').value = old
+    const picker=$('#method')
+    if (picker.options.length!==methods.size+1 || [...methods].some((m,i)=>picker.options[i+1]?.value!==m)) {
+      picker.replaceChildren(new Option('Method',''),...[...methods].map(m=>new Option(m,m)))
+      if(methods.has(old)) picker.value = old
+    }
     render()
   } catch(error) {
     if(ticket !== refreshing) return
@@ -127,7 +130,25 @@ function render() {
   $('#comparison').hidden = view!=='compare'
   $('#endpoints').hidden = view!=='endpoints'
   $('.range').hidden = $('#stats').hidden = view==='compare'
-  if (view==='compare') return showComparison()
+  if (view==='compare') {
+    // Preserve the chosen diff, scroll position and breaking-only filter as
+    // new traffic comes in. The two selected recordings are immutable.
+    if (pair.length===2 && pair.every((id,i)=>id && $('#pick-'+i)?.value===id && state.entries.some(e=>e.id===id))) {
+      const remaining=new Set(state.entries.map(e=>e.id))
+      for (const picker of [$('#pick-0'),$('#pick-1')]) {
+        const present=new Set()
+        for (const option of [...picker.options]) {
+          if (!remaining.has(option.value)) option.remove()
+          else present.add(option.value)
+        }
+        for (const e of state.entries.slice().reverse()) {
+          if (!present.has(e.id)) picker.prepend(new Option(optionText(e),e.id))
+        }
+      }
+      return
+    }
+    return showComparison()
+  }
   const visible=withinRange()
   lastWindow=visible.map(e=>e.id).join(',')
   const entries=visible.filter(e=>view!=='replays'||e.parent)
@@ -438,6 +459,10 @@ function choosePair() {
   return [source.id,match?.id]
 }
 
+function optionText(e) {
+  return time(e.started)+' · '+e.method+' '+e.url+' · '+e.status+' · '+e.id.slice(-5)
+}
+
 function showComparison() {
   const panel=$('#comparison')
   if (state.entries.length<2) {
@@ -447,7 +472,7 @@ function showComparison() {
   }
   if (pair.length!==2||pair.some(id=>!state.entries.some(e=>e.id===id))) pair=choosePair()
   const picker=(label,i)=>`<label>${label}<div class="select"><select id="pick-${i}">${state.entries.map(e=>
-    `<option value="${e.id}" ${pair[i]===e.id?'selected':''}>${time(e.started)} · ${esc(e.method)} ${esc(e.url)} · ${e.status} · ${e.id.slice(-5)}</option>`
+    `<option value="${e.id}" ${pair[i]===e.id?'selected':''}>${esc(optionText(e))}</option>`
   ).join('')}</select>${icon('chevronDown')}</div></label>`
   panel.innerHTML=`<div class="compare-title"><h1>Compare responses</h1><div class="spacer"></div>${action('back-compare','Back to traffic')}</div>
     <div class="compare-options">${picker('Baseline',0)}${button('swap','swap','Swap responses')}${picker('Candidate',1)}</div>

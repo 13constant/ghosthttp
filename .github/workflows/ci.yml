@@ -66,6 +66,12 @@ jobs:
           cache: false
       - name: Package Linux, macOS and Windows builds
         run: bash scripts/package.sh "$GITHUB_REF_NAME"
+      - name: Smoke test the extracted Linux archive
+        run: |
+          name="ghosthttp-${GITHUB_REF_NAME}-linux-amd64"
+          tar -xzf "dist/$name.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/$name/ghosthttp" -version
+          node scripts/smoke.mjs "$RUNNER_TEMP/$name/ghosthttp"
       - name: Publish release assets
         env:
           GH_TOKEN: ${{ github.token }}

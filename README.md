@@ -1,83 +1,142 @@
 # GhostHTTP
 
-GhostHTTP is a local HTTP recorder for API development. Capture requests, inspect the responses, edit and replay a request, and compare the results across API versions. The Go executable includes the web interface and all its assets.
+[![Build and test](https://github.com/13constant/ghosthttp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/13constant/ghosthttp/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/13constant/ghosthttp)](https://github.com/13constant/ghosthttp/releases/latest)
 
-![GhostHTTP showing sample traffic and the response inspector](docs/traffic.png)
+Record HTTP traffic locally, find slow or failing endpoints, and replay a request against another API version. Compare the response contract in the browser or check a pair of HAR archives in CI.
 
-## Start on Windows
+**[Download for Windows, Linux or macOS](https://github.com/13constant/ghosthttp/releases/latest)** · [Incident workflow](#investigate-an-incident) · [CI checks](#compare-har-archives-in-ci) · [Privacy](#storage-and-privacy)
 
-Double-click **ghosthttp.exe** or run it in PowerShell.
+![Traffic log with request timings, filters and a formatted JSON response](docs/traffic.png)
 
-```powershell
-.\ghosthttp.exe
-```
+## Start
 
-The dashboard opens at [http://127.0.0.1:7070](http://127.0.0.1:7070). Send API requests to the **proxy on port 8080**. Both listeners bind to the IPv4 loopback interface. Keep the console open while using the app and press Ctrl+C to stop it.
+Extract the release archive for your system. Choose `amd64` for x64 Intel or AMD hardware, and `arm64` for Apple silicon or 64-bit ARM machines. macOS archives use the name `darwin`. Verify the download against `SHA256SUMS` in the release. These binaries are unsigned.
 
-### Try a comparison offline
+| Platform | Launch | Default history location |
+| --- | --- | --- |
+| Windows | Double-click `ghosthttp.exe` or run `.\ghosthttp.exe` | `%APPDATA%\GhostHTTP` |
+| Linux | `./ghosthttp` | `$XDG_CONFIG_HOME/GhostHTTP` or `~/.config/GhostHTTP` |
+| macOS | `./ghosthttp` | `~/Library/Application Support/GhostHTTP` |
 
-1. On an empty first launch, select the sample `GET /v1/users/42`.
-2. Click **Replay**, change the path to `/v2/users/42` and click **Send replay**.
-3. Click **Compare**. The sample v2 response removes `name` and changes `id` from a number to a string. GhostHTTP flags both changes. It also shows the new `display_name` field and the change to `role`.
-4. Use **Breaking only** to focus on potential compatibility problems. Swap the baseline and candidate to compare in the other direction.
+The executable contains the dashboard and proxy. Both bind to IPv4 loopback. The dashboard opens at [127.0.0.1:7070](http://127.0.0.1:7070), and the proxy receives traffic on **127.0.0.1:8080**. Keep the process running and press Ctrl+C to stop it.
 
-The sample API runs inside the executable. Sample rows and their replays stay in memory, disappear from view when you configure an upstream or capture real traffic, and never mix with saved interactions. Clicking the × on **Sample data** hides the examples. Opening the settings lets you turn them back on when the target and history are empty.
+### Compare two versions offline
 
-## Record an API
+1. Open the first sample, `GET /v1/users/42`.
+2. Click **Replay**, change `/v1/users/42` to `/v2/users/42` and send the request.
+3. Click **Compare**. The candidate removes `name` and changes `id` from a number to a string. The table also shows the added `display_name` and updated `role`.
+4. Choose **Breaking only** or swap the responses to check the opposite direction.
+
+Sample data is synthetic and stored in memory. The built-in service runs inside the executable. Setting an upstream or recording a real interaction hides the samples. Click × on the **Sample data** chip to start with an empty log.
+
+## Connect your API
 
 ### Reverse proxy for HTTP and HTTPS
 
-Open the gear in the dashboard and set **Upstream API** to your API's base URL, such as `http://127.0.0.1:3000` or `https://api.example.com`. Save, then use `http://127.0.0.1:8080` as your client's base URL. A configured base path is prepended to incoming request paths.
+Open **Proxy settings** and save your API's base URL, for example `https://staging.example.com` or `http://127.0.0.1:3000`. Point your client at `http://127.0.0.1:8080`. The proxy prepends any configured base path and verifies upstream TLS certificates.
 
-```powershell
-curl.exe -i "http://127.0.0.1:8080/v1/users/42?token=demo" -H "Authorization: Bearer sample"
+```sh
+curl -i "http://127.0.0.1:8080/v1/users/42?token=demo" -H "Authorization: Bearer sample"
 ```
 
-With no target set, this command exercises the built-in API and creates a saved capture. GhostHTTP establishes TLS to HTTPS upstreams using normal certificate verification. It does not install a root certificate, decrypt CONNECT tunnels or support WebSocket upgrades.
+Use `curl.exe` in Windows PowerShell. If the target is blank, the command calls the built-in service and creates a saved capture. HTTPS APIs use the reverse proxy. CONNECT tunnels and WebSocket upgrades are unsupported.
 
 ### Forward proxy for plain HTTP
 
-Configure your client's HTTP proxy, or pass it to curl. An absolute HTTP request URL takes precedence over the reverse proxy target. The example assumes an API on port 3000.
+An absolute HTTP URL takes precedence over the reverse proxy target. If you have an API on port 3000, try the following. The `--noproxy` argument overrides any localhost exclusions in your environment.
 
-```powershell
-curl.exe --proxy http://127.0.0.1:8080 --noproxy "nonexistent.invalid" http://127.0.0.1:3000/v1/users/42
+```sh
+curl --proxy http://127.0.0.1:8080 --noproxy example.invalid http://127.0.0.1:3000/v1/users/42
 ```
 
-The `--noproxy` override lets curl proxy localhost even when the environment excludes it.
+## Investigate an incident
 
-## Work with traffic
+1. Set the time window to **Last 15m**. Open **Endpoints** and sort by P95 or error rate. The sample checkout route demonstrates intermittent failures.
+2. Select a route to see the underlying requests. Numeric IDs and UUIDs are grouped. Origin, method and API version remain separate. Latency bars are scaled within each route, with errors in red.
+3. Open **Timing** on a slow call. Connection time includes pool wait, DNS, TCP and TLS. The waterfall separates sending the request, waiting for the first response byte and receiving the response. A reused connection is labeled.
+4. Use **Find related** to follow a W3C `traceparent` trace ID, `X-Request-ID` or `X-Correlation-ID` within captured traffic. The index uses redacted headers. GhostHTTP does not create traces or query an external collector.
+5. Star useful interactions, copy a request as a POSIX-shell cURL command, or export the filtered log as HAR 1.2. Export covers every matching page. The inspector's **History** tab finds related versions and replays.
 
-- **Traffic** shows captured interactions and replays. Press `/` to search by URL, method, status or ID. Sort by clicking a column heading. Bookmark important requests with the star and filter by method, status class or starred requests.
-- **Pause capture** keeps forwarding traffic. Explicit replays are still saved. Recording resumes on restart.
-- **Response** and **Request** offer formatted and raw views of the stored, redacted content. **Headers** shows both directions. **Details** includes IDs and replay ancestry.
-- **History** groups matching methods and paths across hosts and numeric API versions, ignoring query strings. It also shows related replays. Choose a baseline there or pick any two interactions under **Compare**.
-- **Replay** creates a new interaction. Check the method, destination, headers and body before sending. A replay can modify real data. Redacted headers are left out and masked query or body values must be replaced or removed. Enter fresh credentials only for a destination you trust. Redirect responses are recorded without automatically following them.
-- **Compare** checks HTTP status, media type, removed bodies, missing JSON properties and type changes. It reports additions, array lengths and changed values separately. Arrays are compared by index. Optional fields and ordering can cause false positives. The comparison uses observed examples, without inferring a complete API schema. The UI shows up to 500 differences, prioritizing potential breaks.
-- **Export HAR** downloads all matching interactions across pages as a HAR 1.2 archive. Clear filters for a full export. HAR timing uses the total observed duration as wait time. Individual transfer phases are unavailable.
+![Endpoint ranking with p50, p95 and errors](docs/endpoints.png)
+
+<details>
+<summary>Request timing and correlation IDs</summary>
+
+![Timing waterfall with trace and request IDs](docs/timing.png)
+
+</details>
+
+### Search
+
+Press `/` to focus search and use ↑ or ↓ outside an input to inspect adjacent requests. Combine terms to narrow the result.
+
+| Search | Matches |
+| --- | --- |
+| `method:post status:5xx min:500` | POST failures taking at least 500 ms |
+| `host:api.example.com path:/orders` | Requests to that host with an orders path |
+| `id:req-123` | An exact request, correlation or capture ID |
+| `trace:4bf92f3577b34da6a3ce929d0e0e4736` | All recorded calls in a trace |
+
+The top metrics cover the current time window and view. Error rate includes 4xx and 5xx responses. P50 and P95 use nearest-rank percentiles over retained observations. Small samples are sensitive to individual outliers. The log filters affect visible rows and export.
+
+### Replay and compare
+
+Replays create linked interactions. Check the destination and method before sending. The editor removes masked headers. Replace redacted query and body values or provide a missing request body before replaying. A write or change of origin requires confirmation on real captures. Review the body and headers carefully when changing hosts. GhostHTTP records redirects without following them automatically.
+
+The comparison flags changed status and media type, removed bodies or properties, and JSON type changes. Added properties, array lengths and ordinary value changes appear separately. Optional fields and array order can affect the result. Arrays are compared by index. The dashboard shows up to 500 changes with potential breaks first.
+
+## Compare HAR archives in CI
+
+Use Node.js 24 or newer for this optional, offline command. The desktop app runs without Node. Export the same request sequence before and after a deployment.
+
+```sh
+node scripts/check.mjs baseline.har candidate.har --ignore-version --ignore-origin --max-p95-ms 500
+```
+
+The check matches method, origin, path and query, pairing repeated calls in archive order. Only use the ignore flags when deliberately comparing different hosts or paths like `/v1/` and `/v2/`. The optional latency limit applies to each matching candidate group. The JSON report includes endpoint paths and changed field names. Request headers, query strings and response values stay out of the report.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Baseline requests covered, no detected breaks or exceeded budgets |
+| 1 | Missing coverage, potential breaking change or exceeded latency budget |
+| 2 | Invalid input, empty baseline or incomplete response bodies |
+
+Use complete GhostHTTP exports with decoded text. These checks compare observations and cannot prove full schema compatibility.
 
 ## Storage and privacy
 
-History is stored in plain JSON under `%APPDATA%\GhostHTTP` on Windows, or the OS user configuration directory elsewhere. The oldest captures expire at 1,000 interactions or 64 MiB, including bookmarks. The trash button clears saved history after confirmation.
+GhostHTTP is a local engineering tool for trusted workstations and controlled test environments. It has no multi-user authentication. Keep the listeners private. API requests sent to the proxy can change upstream state.
 
-Redaction applies to the inspection copy before persistence, display and HAR export. The upstream service receives the original request values. Default rules cover common credentials, cookies, API keys, tokens, passwords and financial identifiers. Add application-specific field names in settings before recording. Matching is case-insensitive and covers headers, query parameters, nested JSON keys and URL-encoded form fields.
+- Configure additional field names **before** capturing sensitive data. Built-in rules mask common credentials, cookies, tokens, keys and financial identifiers in headers, query parameters, nested JSON and URL-encoded forms. Redaction applies to the inspection copy before storage and HAR export. The upstream still receives the original request values.
+- Field rules cannot identify every secret in paths, free text or custom formats. History is plain JSON. Review archives and copied commands before sharing. Settings changes apply to future recordings.
+- The oldest records expire at 1,000 interactions or 64 MiB, including bookmarks. **Pause capture** keeps forwarding traffic and still saves explicit replays. Recording resumes on restart.
+- Each body has a 1 MiB inspection limit. The proxy streams larger bodies through. Binary, unsupported, malformed JSON and oversized bodies are omitted. UTF-8 JSON, URL-encoded forms, plain text and gzip are supported. Archives use total duration as wait time if the transport provided no phase measurements.
 
-Review captures before sharing. Field rules cannot detect every secret in free text, URL paths, custom encodings or unexpected fields. Settings changes apply to future captures. Local processes can access the loopback services. Use a trusted development machine.
+For a session that retains no new bodies and permits only same-origin GET, HEAD and OPTIONS replays, run the following. Clients can still send any supported method through the proxy.
 
-The proxy streams data and retains at most 1 MiB per body for inspection. Supported bodies include UTF-8 JSON, URL-encoded forms and plain text, including gzip. Oversized, binary, unsupported and malformed JSON bodies are omitted from history. An omitted request body must be supplied manually to replay it. The original traffic still passes through.
+```sh
+./ghosthttp -no-bodies -safe-replay -no-open
+```
 
-## Build and test
+Other options include `-ui` and `-proxy` for ports (0 selects a free port), `-data` for an isolated history directory, `-target` to set and save the upstream, and `-version` to print the version and platform.
 
-Go 1.23 or newer builds the app using the standard library. The frontend uses HTML, CSS and plain JavaScript. No package installation or frontend build step is needed. The JavaScript tests use Node.js.
+## Develop
 
-```powershell
+Go 1.23 or newer builds the standard-library backend and embeds the HTML, CSS and plain JavaScript. Run these commands from a source checkout. The browser test needs Firefox and can use the `FIREFOX` environment variable to locate it.
+
+```sh
 go build -o ghosthttp.exe .
 go test ./...
 go vet ./...
-node --test tests/diff.test.mjs
+node --test
+node scripts/smoke.mjs ./ghosthttp.exe
+node scripts/browser.mjs ./ghosthttp.exe
 ```
 
-To run with different ports and a separate data directory, use the flags below. Port `0` selects an available port. The console prints the actual addresses. The `-target` flag sets and saves the reverse proxy target.
+[GitHub Actions](.github/workflows/ci.yml) runs native tests on Linux, Windows and Intel macOS, the Go race detector on Linux, and the Firefox workflow on Windows. Version tags run the tests before packaging amd64 and arm64 binaries, verifying archive checksums and publishing a GitHub release.
 
-```powershell
-.\ghosthttp.exe -ui 7071 -proxy 8081 -data .\var -target http://127.0.0.1:3000 -no-open
-```
+## License
+
+[Apache License 2.0](LICENSE) · [Notice](NOTICE)

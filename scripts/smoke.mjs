@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { check } from './check.mjs'
 
 // Only use the server and history directory created by this test.
 const dir = await mkdtemp(join(tmpdir(), 'ghosthttp-smoke-'))
@@ -27,7 +28,7 @@ try {
     assert.ok(res.ok, route+' returned '+res.status)
     return res.json()
   }
-  for (const path of ['/','/app.js','/style.css','/diff.mjs']) {
+  for (const path of ['/','/app.js','/style.css','/diff.mjs','/display.js','/insights.mjs','/panels.js','/icons.js']) {
     const res = await fetch(ui+path)
     assert.ok(res.ok)
     if (path.endsWith('js')) assert.match(res.headers.get('content-type'), /javascript/)
@@ -46,6 +47,10 @@ try {
   const har = await api('export',{ids:[e.id,next.id]})
   assert.equal(har.log.entries.length,2)
   assert.ok(!JSON.stringify(har).includes('test-value'))
+  const baseline=await api('export',{ids:[e.id]})
+  const candidate=await api('export',{ids:[next.id]})
+  const report=check(baseline,candidate,{'ignore-version':true})
+  assert.equal(report.failures[0].breaking,2)
   console.log('Verified embedded frontend, capture, correlation ID, redaction, replay and HAR on '+process.platform)
 } finally {
   child.kill('SIGINT')

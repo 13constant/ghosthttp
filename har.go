@@ -62,7 +62,8 @@ func harEntry(e *entry) object {
 }
 
 func exportHAR(w io.Writer, entries []*entry) {
-	io.WriteString(w, `{"log":{"version":"1.2","creator":{"name":"GhostHTTP","version":"1.0"},"entries":[`)
+	v, _ := json.Marshal(version)
+	io.WriteString(w, `{"log":{"version":"1.2","creator":{"name":"GhostHTTP","version":`+string(v)+`},"entries":[`)
 	enc := json.NewEncoder(w)
 	for i := len(entries) - 1; i >= 0; i-- {
 		if i < len(entries)-1 {

@@ -48,18 +48,18 @@ export function showStats(entries) {
   const latency = [], rates = [], bytes = [], counts = []
   let rate=0
   for (const [i,e] of recent.entries()) {
-    const batch = recent.slice(Math.max(0,i-2),i+1)
+    const batch = recent.slice(Math.max(0,i-4),i+1)
     const until = Date.parse(e.started)
     counts.push(recent.slice(0,i+1).filter(r => Date.parse(r.started) >= until-30000).length)
     rate = i===0 ? failure(e) : .75*rate + .25*failure(e)
     rates.push(rate)
-    latency.push(sum(batch,r=>r.duration)/batch.length)
+    latency.push(percentile(batch,.95))
     bytes.push(e.size)
   }
   const cards = [
     ['activity','Total requests',n.toLocaleString(),counts,'Requests in the preceding 30 seconds'],
     ['alert','Error rate',n ? (100*sum(entries,failure)/n).toFixed(1)+'%' : '—',rates,'Exponentially weighted share of 4xx and 5xx responses'],
-    ['clock','P95 latency',n ? ms(percentile(entries,.95)) : '—',latency,'Recent rolling average duration'],
+    ['clock','P95 latency',n ? ms(percentile(entries,.95)) : '—',latency,'Recent rolling P95 duration'],
     ['data','Data received',size(sum(entries,e=>e.size)),bytes,'Recent response bytes']
   ]
   $('#stats').innerHTML = cards.map(([symbol,label,value,points,desc],i) => `<article class="stat">
