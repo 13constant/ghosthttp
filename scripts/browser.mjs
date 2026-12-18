@@ -16,7 +16,7 @@ const processes = []
 const start = (command,args,stream,pattern) => new Promise((ok,no)=>{
   const child=spawn(command,args,{windowsHide:true,stdio:['ignore','pipe','pipe']})
   processes.push(child)
-  const timeout=setTimeout(()=>no(Error('Timed out starting '+command)),20000)
+  const timeout=setTimeout(()=>no(Error('Timed out starting '+command)),60000)
   let log=''
   child[stream].on('data',chunk=>{
     log+=chunk
@@ -31,7 +31,12 @@ const pending=new Map()
 const errors=[]
 const command=(method,params={})=>new Promise((resolve,reject)=>{
   const id=++seq
-  const timer=setTimeout(()=>reject(Error('Timeout in '+method)),10000)
+  // Firefox announces the WebSocket before it has finished first-run setup.
+  // Hosted Windows machines can take considerably longer with a fresh profile.
+  const timer=setTimeout(()=>{
+    pending.delete(id)
+    reject(Error('Timeout in '+method))
+  },method==='session.new'?60000:20000)
   pending.set(id,msg=>{
     clearTimeout(timer)
     if(msg.type==='error') reject(Error(msg.message))
@@ -45,7 +50,11 @@ try {
   const [,ws]=await start(firefox,['-headless','-no-remote','-profile',profile,'--remote-debugging-port','0','about:blank'],
     'stderr',/WebDriver BiDi listening on (ws:\/\/127\.0\.0\.1:\d+)/)
   socket=new WebSocket(ws+'/session')
-  await new Promise((ok,no)=>{socket.onopen=ok;socket.onerror=no})
+  await new Promise((ok,no)=>{
+    const timer=setTimeout(()=>no(Error('Timed out connecting to Firefox')),20000)
+    socket.onopen=()=>{clearTimeout(timer);ok()}
+    socket.onerror=err=>{clearTimeout(timer);no(err)}
+  })
   socket.onmessage=event=>{
     const msg=JSON.parse(event.data)
     if(msg.type==='event') {
