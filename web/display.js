@@ -1,5 +1,6 @@
 import { icon } from './icons.js'
 import { parseJSON } from './diff.mjs'
+import { percentile } from './insights.mjs'
 
 export const $ = selector => document.querySelector(selector)
 export const all = selector => [...document.querySelectorAll(selector)]
@@ -41,7 +42,7 @@ function spark(values, i, description) {
 
 export function showStats(entries) {
   const sum = (list, fn) => list.reduce((s,e) => s + fn(e),0)
-  const success = e => Number(e.status>=200 && e.status<300)
+  const failure = e => Number(e.status>=400)
   const n = entries.length
   const recent = entries.slice(0,24).sort((a,b)=>Date.parse(a.started)-Date.parse(b.started))
   const latency = [], rates = [], bytes = [], counts = []
@@ -50,15 +51,15 @@ export function showStats(entries) {
     const batch = recent.slice(Math.max(0,i-2),i+1)
     const until = Date.parse(e.started)
     counts.push(recent.slice(0,i+1).filter(r => Date.parse(r.started) >= until-30000).length)
-    rate = i===0 ? success(e) : .75*rate + .25*success(e)
+    rate = i===0 ? failure(e) : .75*rate + .25*failure(e)
     rates.push(rate)
     latency.push(sum(batch,r=>r.duration)/batch.length)
     bytes.push(e.size)
   }
   const cards = [
     ['activity','Total requests',n.toLocaleString(),counts,'Requests in the preceding 30 seconds'],
-    ['success','Success rate',n ? (100*sum(entries,success)/n).toFixed(1)+'%' : '—',rates,'Exponentially weighted share of 2xx responses'],
-    ['clock','Avg. latency',n ? ms(sum(entries,e=>e.duration)/n) : '—',latency,'Recent average duration'],
+    ['alert','Error rate',n ? (100*sum(entries,failure)/n).toFixed(1)+'%' : '—',rates,'Exponentially weighted share of 4xx and 5xx responses'],
+    ['clock','P95 latency',n ? ms(percentile(entries,.95)) : '—',latency,'Recent rolling average duration'],
     ['data','Data received',size(sum(entries,e=>e.size)),bytes,'Recent response bytes']
   ]
   $('#stats').innerHTML = cards.map(([symbol,label,value,points,desc],i) => `<article class="stat">

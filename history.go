@@ -194,8 +194,8 @@ func (h *history) add(e *entry) {
 	defer h.mu.Unlock()
 	if e.Demo {
 		h.samples = append([]*entry{e}, h.samples...)
-		if len(h.samples) > 100 {
-			h.samples = h.samples[:100]
+		if len(h.samples) > 300 {
+			h.samples = h.samples[:300]
 		}
 	} else {
 		h.saveEntry(e)

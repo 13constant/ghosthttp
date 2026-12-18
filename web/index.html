@@ -14,10 +14,16 @@
     <div class="brand"><img src="/ghost.svg" width="34" height="34" alt="">GhostHTTP</div>
     <nav aria-label="Main">
       <button data-nav="traffic" class="active"><i data-icon="activity"></i>Traffic</button>
+      <button data-nav="endpoints"><i data-icon="layers"></i>Endpoints</button>
       <button data-nav="replays"><i data-icon="history"></i>Replays</button>
       <button data-nav="compare"><i data-icon="compare"></i>Compare</button>
     </nav>
     <div class="spacer"></div>
+    <label class="select range" title="Time range for traffic and endpoints"><i data-icon="clock"></i>
+      <select id="range" aria-label="Time range">
+        <option value="0">All time</option><option value="300">Last 5m</option><option value="900">Last 15m</option><option value="3600">Last hour</option><option value="86400">Last 24h</option>
+      </select><i data-icon="chevronDown"></i>
+    </label>
     <div class="address">
       <button id="connection" title="Configure proxy"><span class="dot"></span><span id="address">Connecting</span></button>
       <button class="icon" id="copy-address" aria-label="Copy proxy URL" title="Copy proxy URL"><i data-icon="copy"></i></button>
@@ -29,6 +35,21 @@
   <main>
     <div id="warning" hidden role="alert"></div>
     <section id="stats" aria-label="Traffic overview"></section>
+    <section class="panel" id="endpoints" hidden>
+      <div class="log-heading"><h1>Endpoints</h1><span class="subtle" id="route-count"></span>
+        <div class="spacer"></div>
+        <label class="search"><i data-icon="search"></i><input type="search" id="route-search" aria-label="Search endpoints" placeholder="Filter endpoints…"></label>
+        <button class="secondary" id="errors-only" aria-pressed="false">With errors</button>
+      </div>
+      <div class="endpoint-grid columns">
+        <button data-rank="path">Endpoint</button><button data-rank="count">Calls</button>
+        <button data-rank="rate">Errors</button><button data-rank="p50">P50</button>
+        <button data-rank="p95">P95</button><span>Recent latency</span>
+        <button data-rank="latest">Last seen</button><span></span>
+      </div>
+      <div id="endpoint-rows"></div>
+      <footer>Grouped by origin, method and path. Select a row to inspect its requests.</footer>
+    </section>
     <div id="workspace">
       <section class="panel log">
         <div class="log-heading">
@@ -39,17 +60,20 @@
           <button class="icon" id="clear" aria-label="Clear history" title="Clear history"><i data-icon="trash"></i></button>
         </div>
         <div class="filters">
-          <label class="search"><i data-icon="search"></i><input type="search" id="search" aria-label="Search requests" placeholder="Search requests…"><kbd>/</kbd></label>
+          <label class="search"><i data-icon="search"></i><input type="search" id="search" aria-label="Search requests" placeholder="Search path, host, trace ID…" autocomplete="off"><kbd>/</kbd></label>
           <label class="select"><select id="method" aria-label="Filter by method"><option value="">Method</option></select><i data-icon="chevronDown"></i></label>
           <label class="select"><select id="status" aria-label="Filter by status">
             <option value="">Status</option>
+            <option value="errors">Errors</option>
             <option value="1">1xx</option><option value="2">2xx</option><option value="3">3xx</option><option value="4">4xx</option><option value="5">5xx</option>
           </select><i data-icon="chevronDown"></i></label>
           <button id="favorites" class="secondary icon" title="Show starred requests" aria-label="Show starred requests" aria-pressed="false"><i data-icon="star"></i></button>
+          <button id="more-filters" class="secondary icon" title="Advanced filters" aria-label="Advanced filters"><i data-icon="filter"></i></button>
         </div>
+        <div id="scope" hidden></div>
         <div class="grid-row columns">
-          <span></span><button data-sort="method">Method</button><button data-sort="url">Endpoint</button>
-          <button data-sort="status">Status</button><button data-sort="duration">Time</button><button data-sort="size">Size</button>
+          <span></span><button data-sort="started">Time</button><button data-sort="method">Method</button><button data-sort="url">Endpoint</button>
+          <button data-sort="status">Status</button><button data-sort="duration">Latency</button><button data-sort="size">Size</button>
         </div>
         <div id="rows"></div>
         <footer id="pagination"></footer>

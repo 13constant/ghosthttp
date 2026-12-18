@@ -126,10 +126,30 @@ func sampleEntries() []*entry {
 	now := time.Now().UTC()
 	ages := []int{2, 4, 6, 13, 22, 28, 42, 51, 84, 88, 91, 93, 96, 108, 120, 157, 176, 184, 185, 189, 203, 215, 246, 255}
 	var result []*entry
-	for i, ex := range examples {
+	// Give the endpoint view enough history to demonstrate a tail latency
+	// spike, recovery, and a few intermittent checkout failures.
+	for i := 0; i < len(examples)*10; i++ {
+		round, index := i/len(examples), i%len(examples)
+		ex := examples[index]
+		age := ages[index] + round*270
+		if round > 0 {
+			ex.ms = 30 + (ex.ms*(i*17%95+41))/100
+			if ex.path == "/v1/checkout" {
+				if round < 3 {
+					ex.ms += 850
+				} else {
+					ex.code = 200
+				}
+			}
+			if ex.code == 401 && round != 4 {
+				ex.code = 200
+			}
+		}
 		id := fmt.Sprintf("sample-%02d", i+1)
 		h, b := sampleResponse(ex.path, ex.code)
 		rh := http.Header{"Accept": {"application/json"}, "Authorization": {masked}, "User-Agent": {"GhostHTTP/1.0"}}
+		rh.Set("Traceparent", fmt.Sprintf("00-482dc8fd616339c5%016x-%016x-01", 0x82ffd254e+uint64(i/3), 0x28190ae0+i))
+		h.Set("X-Request-Id", fmt.Sprintf("req-%08x", 0xa41232+i))
 		body := ""
 		redacted := 1
 		switch ex.method {
@@ -152,10 +172,12 @@ func sampleEntries() []*entry {
 			redacted++
 		}
 		result = append(result, &entry{
-			metadata: metadata{ID: id, Started: now.Add(-time.Duration(ages[i]) * time.Second), Method: ex.method, URL: sampleOrigin + ex.path, Status: ex.code, Duration: float64(ex.ms), Size: int64(len(b)), Redactions: redacted, Starred: i == 1 || i == 6, Demo: true},
+			metadata: metadata{ID: id, Started: now.Add(-time.Duration(age) * time.Second), Method: ex.method, URL: sampleOrigin + ex.path, Status: ex.code, Duration: float64(ex.ms), Size: int64(len(b)), Redactions: redacted, Starred: i == 1 || i == 6, Demo: true},
 			Request:  message{Headers: rh, Body: body, Size: int64(len(body)), Protocol: "HTTP/1.1"},
 			Response: message{Headers: h, Body: b, Size: int64(len(b)), Protocol: "HTTP/1.1"},
+			Timings:  &timings{Acquire: 12, Send: 3, Wait: float64(ex.ms - 23), Receive: 8},
 		})
+		result[len(result)-1].correlate()
 	}
 	return result
 }

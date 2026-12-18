@@ -1,12 +1,22 @@
 import { icon } from './icons.js'
 import { $, all, esc, time, ms, size, path, method, status, button, empty, showStats, bodyView, details } from './display.js'
 import { compare } from './diff.mjs'
+import { matches, inWindow, asCurl, endpoint } from './insights.mjs'
+import { endpoints, timingView } from './panels.js'
 
 let state, view = 'traffic', selected, current, filtered = [], page = 1, perPage = 10
 let starred = false, sort = '', direction = 1, tab = 'Response', raw = false
 let pair = [], comparing = 0, inspecting = 0, toastTimer, refreshing = 0
 const modal = $('#modal')
 const inspector = $('#inspector')
+let host='', minimum=0, scope='', lastWindow=''
+const showEndpoints=endpoints(group=>{
+  navigate('traffic')
+  scope=group.key
+  page=1
+  selected=undefined
+  list()
+})
 const action = (id, label) => `<button class="secondary" id="${id}">${label}</button>`
 function toast(message) {
   const el = $('#toast')
@@ -53,13 +63,17 @@ async function refresh(force=false) {
     if(ticket !== refreshing) return
     document.body.classList.remove('offline')
     warning((next || state)?.warning)
-    if (!next) return
+    if (!next) {
+      if(state && $('#range').value!=='0' && lastWindow!==withinRange().map(e=>e.id).join(',')) render()
+      return
+    }
     if (state && next.hasReal !== state.hasReal) reset()
     state = next
     document.body.classList.toggle('paused', !!state.paused)
     $('#address').textContent = state.proxy
     $('#pause').disabled = false
     $('#pause').innerHTML = state.paused ? icon('play')+'Resume capture' : icon('pause')+'Pause capture'
+    $('#pause').setAttribute('aria-label',state.paused?'Resume capture':'Pause capture')
     $('#connection').title = (state.paused ? 'Paused' : 'Recording')+' · '+(state.settings.target || 'Built-in sample API')+' · Configure proxy'
     $('#samples').hidden = !state.entries[0]?.demo
     $('#clear').disabled = !state.entries.length
@@ -81,6 +95,8 @@ function reset() {
   sort=''
   direction=1
   starred=false
+  scope=host=''
+  minimum=0
   $('#method').value=$('#status').value=$('#search').value=''
 }
 
@@ -92,28 +108,39 @@ function navigate(next, id, compareWith) {
   inspector.classList.remove('full')
   reset()
   render()
-  if (view!=='compare' && selected) {
+  if (['traffic','replays'].includes(view) && selected) {
     const index = filtered.findIndex(e=>e.id===selected)
     if (index>=perPage) {page=1+Math.floor(index/perPage);list()}
     if (current?.id!==selected) select(selected)
   }
 }
 
+function withinRange() {
+  const seconds=Number($('#range').value)
+  const now=Date.now()
+  return state.entries.filter(e=>inWindow(e,seconds,now))
+}
+
 function render() {
   all('[data-nav]').forEach(el=>el.classList.toggle('active',el.dataset.nav===view))
-  $('#workspace').hidden = view==='compare'
+  $('#workspace').hidden = !['traffic','replays'].includes(view)
   $('#comparison').hidden = view!=='compare'
-  const entries=state.entries.filter(e=>view!=='replays'||e.parent)
-  showStats(entries)
+  $('#endpoints').hidden = view!=='endpoints'
+  $('.range').hidden = $('#stats').hidden = view==='compare'
   if (view==='compare') return showComparison()
+  const visible=withinRange()
+  lastWindow=visible.map(e=>e.id).join(',')
+  const entries=visible.filter(e=>view!=='replays'||e.parent)
+  showStats(entries)
+  if(view==='endpoints') return showEndpoints(entries)
   $('#heading').textContent = view==='replays' ? 'Replays' : 'Traffic log'
   layoutRows()
   if(current && tab==='History') renderTab()
 }
 
 function layoutRows() {
-  if (!state || view==='compare') return
-  perPage = Math.max(4,Math.floor($('#rows').clientHeight/41))
+  if (!state || $('#workspace').hidden) return
+  perPage = Math.max(4,Math.floor($('#rows').clientHeight/42))
   list()
 }
 
@@ -123,9 +150,15 @@ function list() {
   const m = $('#method').value, s = $('#status').value
   $('#favorites').setAttribute('aria-pressed', String(starred))
   for(const el of [$('#method'),$('#status')]) el.parentNode.classList.toggle('filtered',!!el.value)
-  filtered = state.entries.filter(e =>
-    (view!=='replays' || e.parent) && (!m || m===e.method) && (!s || s===String(e.status)[0]) &&
-    (!starred || e.starred) && (!search || [e.method,e.url,e.status,e.id].join(' ').toLowerCase().includes(search)))
+  const chips=[scope,host,minimum?'≥ '+minimum+' ms':''].filter(Boolean)
+  $('#scope').hidden=!chips.length
+  $('#scope').innerHTML=chips.length?`<span class="ellipsis">${esc(chips.join(' · '))}</span><button id="remove-scope">Clear ${icon('x')}</button>`:''
+  if(chips.length) $('#remove-scope').onclick=()=>{host=scope='';minimum=0;page=1;list()}
+  $('#more-filters').classList.toggle('applied',!!(host||minimum))
+  filtered = withinRange().filter(e =>
+    (view!=='replays' || e.parent) && (!m || m===e.method) && (!s || (s==='errors'?e.status>=400:s===String(e.status)[0])) &&
+    (!starred || e.starred) && e.duration>=minimum && (!host||new URL(e.url).host===host) &&
+    (!scope||endpoint(e).key===scope) && matches(e,search))
   if (sort) filtered.sort((a,b) => direction*(typeof a[sort] === 'string' ? a[sort].localeCompare(b[sort]) : a[sort]-b[sort]))
   all('[data-sort]').forEach(el=>{
     const active = sort === el.dataset.sort
@@ -147,13 +180,13 @@ function list() {
       $('#back').onclick = ()=>navigate('traffic')
     } else {
       $('#rows').innerHTML = empty('search','No matching requests','Try another search or remove your filters.',action('reset','Clear filters'))
-      $('#reset').onclick = ()=>{reset();list()}
+      $('#reset').onclick = ()=>{reset();$('#range').value='0';render()}
     }
   } else {
     $('#rows').innerHTML = rows.map(e=>`<div class="row grid-row ${selected===e.id?'selected':''}" role="button" tabindex="0" data-id="${e.id}" title="${esc(e.url)} · ${time(e.started)}">
       <button class="icon ${e.starred?'starred':''}" aria-label="${e.starred?'Unstar':'Star'} request" aria-pressed="${e.starred}">${icon('star')}</button>
-      ${method(e.method)}<span class="endpoint">${esc(path(e.url))}</span>${status(e.status)}
-      <span class="number">${esc(ms(e.duration))}</span><span class="number">${size(e.size)}</span>
+      <time>${time(e.started)}</time>${method(e.method)}<span class="endpoint">${esc(path(e.url))}</span>${status(e.status)}
+      <span class="number ${e.duration>=500?'slow':''}">${esc(ms(e.duration))}</span><span class="number">${size(e.size)}</span>
     </div>`).join('')
   }
   const first = Math.max(1,Math.min(page-1,pages-2))
@@ -195,14 +228,16 @@ function showInspector() {
     ${status(e.status,true)}<span class="meta-bit">${icon('clock')}${esc(ms(e.duration))}</span>
     <span class="meta-bit">${icon('layers')}${size(e.size)}</span></div>
     <div class="spacer"></div>
+    ${button('curl','terminal','Copy as cURL (POSIX shell)')}
     <button id="compare" class="secondary" aria-label="Compare responses" title="Compare responses">${icon('compare')}<span class="compare-text">Compare</span></button>
     <button id="replay" class="primary">${icon('play')}Replay</button></div>
     <div class="url">${method(e.method)}<code title="${esc(e.url)}">${esc(e.url)}</code>${button('copy-url','copy','Copy URL')}</div>
-    <div class="tabs">${['Response','Request','Headers','History','Details'].map(label=>`<button data-tab="${label}">${label}</button>`).join('')}</div>
+    <div class="tabs">${['Response','Request','Headers','Timing','History','Details'].map(label=>`<button data-tab="${label}">${label}</button>`).join('')}</div>
     <div id="content"></div>
     <footer>${icon('shield')}${e.redactions ? e.redactions+' sensitive '+(e.redactions===1?'value':'values')+' redacted' : 'Redaction enabled'}<div class="spacer"></div>
     <time title="${esc(new Date(e.started).toLocaleString())}">${e.demo?'Sample':'Captured'} at ${time(e.started)}</time></footer>`
   $('#copy-url').onclick=()=>copy(e.url)
+  $('#curl').onclick=guard(()=>copy(asCurl(e)))
   $('#replay').onclick=()=>replay(e)
   $('#compare').onclick=()=>navigate('compare',e.id)
   all('[data-tab]').forEach(el=>el.onclick=()=>{tab=el.dataset.tab;renderTab()})
@@ -238,6 +273,13 @@ function renderTab() {
   all('[data-tab]').forEach(el=>el.classList.toggle('active',el.dataset.tab===tab))
   if(tab==='Headers') {
     content.innerHTML = '<div class="scroll">'+details('Response headers',e.response.headers)+details('Request headers',e.request.headers)+'</div>'
+  } else if(tab==='Timing') {
+    timingView(e,query=>{
+      navigate('traffic')
+      $('#search').value=query
+      list()
+      if(matchMedia('(max-width:930px)').matches) $('.log').scrollIntoView()
+    },copy)
   } else if(tab==='History') {
     renderHistory(e,content)
   } else if(tab==='Details') {
@@ -314,6 +356,7 @@ function settings() {
     ${state.safeReplay?'<p class="help">Safe replay is enabled. Only GET, HEAD and OPTIONS on the original origin are permitted.</p>':''}
     ${state.hasReal?'':`<label><input type="checkbox" id="demo" ${cfg.hideSamples?'':'checked'}> Show sample data when the target and history are empty</label>`}
     <div class="notice">History is stored locally in plain text. Review captures before sharing them. The oldest entries expire at 1,000 requests or 64 MiB.</div>
+    <small class="muted">GhostHTTP ${esc(state.version)}</small>
   `,'Save settings',async()=>{
     await update('settings',{target:$('#target').value.trim(),extra:$('#extra').value.split(','),hideSamples:$('#demo')?!$('#demo').checked:cfg.hideSamples,omitBodies:state.noBodies?cfg.omitBodies:$('#omit-bodies').checked})
     toast('Settings saved')
@@ -389,6 +432,7 @@ function choosePair() {
   const original=list.find(e=>e.id===source.parent)
   if(original) return [original.id,source.id]
   const match = list.find(e=>e.parent===source.id) ||
+    list.find(e=>e.id!==source.id && route(e)===route(source) && e.url!==source.url) ||
     list.find(e=>e.id!==source.id && route(e)===route(source)) ||
     list.find(e=>e.id!==source.id)
   return [source.id,match?.id]
@@ -443,6 +487,26 @@ const showDiff = guard(async()=>{
 })
 
 all('[data-nav]').forEach(el=>el.onclick=()=>navigate(el.dataset.nav))
+$('#range').onchange=()=>{page=1;if(state)render()}
+$('#more-filters').onclick=()=>{
+  if(!state) return
+  const hosts=[...new Set(state.entries.map(e=>new URL(e.url).host))].sort()
+  dialog('Filter requests',`
+    <label for="filter-host">Host</label>
+    <div class="select"><select id="filter-host"><option value="">All hosts</option>
+    ${hosts.map(h=>`<option ${h===host?'selected':''}>${esc(h)}</option>`).join('')}</select>${icon('chevronDown')}</div>
+    <label for="minimum">Minimum duration in milliseconds</label>
+    <input type="number" class="input" id="minimum" min="0" step="any" value="${minimum}">
+    <label>Search shortcuts</label>
+    <p>Combine terms in the search box. All terms must match.</p>
+    <div class="example inline"><code>method:get status:5xx min:500</code></div>
+    <p>Also try <code>host:</code>, <code>path:</code>, <code>trace:</code> and <code>id:</code>. Use / to focus search and the arrow keys to inspect adjacent requests.</p>`,'Apply filters',()=>{
+    host=$('#filter-host').value
+    minimum=Number($('#minimum').value)
+    page=1
+    list()
+  })
+}
 $('#settings').onclick=$('#connection').onclick=settings
 $('#copy-address').onclick=()=>state && copy('http://'+state.proxy)
 $('#pause').onclick=guard(async()=>{
@@ -497,9 +561,18 @@ document.addEventListener('keydown',ev=>{
     inspector.classList.remove('full')
     renderTab()
   }
-  if(ev.key==='/' && view!=='compare' && ev.target.tagName!=='INPUT') {
+  if (['INPUT','SELECT','TEXTAREA'].includes(ev.target.tagName)) return
+  if(ev.key==='/' && view!=='compare') {
     ev.preventDefault()
-    $('#search').focus()
+    $(view==='endpoints'?'#route-search':'#search').focus()
+  }
+  if(!$('#workspace').hidden && ['ArrowUp','ArrowDown'].includes(ev.key) && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+    const index=filtered.findIndex(e=>e.id===selected)+(ev.key==='ArrowDown'?1:-1)
+    if (!filtered[index]) return
+    ev.preventDefault()
+    page=1+Math.floor(index/perPage)
+    list()
+    select(filtered[index].id)
   }
 })
 new ResizeObserver(layoutRows).observe($('#rows'))
