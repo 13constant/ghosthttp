@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -64,7 +65,22 @@ func (a *app) state(w http.ResponseWriter, r *http.Request) {
 func (a *app) dashboard() http.Handler {
 	mux := http.NewServeMux()
 	files, _ := fs.Sub(web, "web")
-	mux.Handle("GET /", http.FileServerFS(files))
+	// Windows can associate .js with text/plain in the registry. The browser
+	// requires a JavaScript MIME type for every module, including .mjs files.
+	assets := http.FileServerFS(files)
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		switch path.Ext(r.URL.Path) {
+		case ".js", ".mjs":
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		case ".css":
+			w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		case ".svg":
+			w.Header().Set("Content-Type", "image/svg+xml")
+		case ".html", "":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		}
+		assets.ServeHTTP(w, r)
+	})
 	mux.HandleFunc("GET /api/state", a.state)
 	mux.HandleFunc("GET /api/entries/{id}", func(w http.ResponseWriter, r *http.Request) {
 		e := a.history.lookup(r.PathValue("id"))
