@@ -296,7 +296,7 @@ function dialog(title, body, submit, onSubmit, destructive=false) {
 function settings() {
   if (!state) return
   const cfg=state.settings
-  const example='curl.exe http://'+state.proxy+'/v1/users/42'
+  const example=(navigator.platform.startsWith('Win')?'curl.exe':'curl')+' http://'+state.proxy+'/v1/users/42'
   dialog('Proxy settings',`
     <p>Set your API’s base URL, then point your client at <code>http://${state.proxy}</code>. Leave the target blank to use the built-in sample API.</p>
     <label for="target">Upstream API</label>
@@ -309,10 +309,13 @@ function settings() {
     <input class="input" id="extra" value="${esc((cfg.extra||[]).join(', '))}" placeholder="email, phone, x-internal-id" spellcheck="false">
     <p class="help">Comma-separated header, query, JSON and form field names. Applies to new captures only.</p>
     <details class="help"><summary>Built-in redactions</summary>${esc(state.defaults.join(', '))}</details>
+    <label><input type="checkbox" id="omit-bodies" ${state.noBodies||cfg.omitBodies?'checked':''} ${state.noBodies?'disabled':''}> Skip request and response bodies</label>
+    <p class="help">Keep redacted URLs, headers, status, timings and sizes. ${state.noBodies?'Locked by the --no-bodies flag.':''}</p>
+    ${state.safeReplay?'<p class="help">Safe replay is enabled. Only GET, HEAD and OPTIONS on the original origin are permitted.</p>':''}
     ${state.hasReal?'':`<label><input type="checkbox" id="demo" ${cfg.hideSamples?'':'checked'}> Show sample data when the target and history are empty</label>`}
     <div class="notice">History is stored locally in plain text. Review captures before sharing them. The oldest entries expire at 1,000 requests or 64 MiB.</div>
   `,'Save settings',async()=>{
-    await update('settings',{target:$('#target').value.trim(),extra:$('#extra').value.split(','),hideSamples:$('#demo')?!$('#demo').checked:cfg.hideSamples})
+    await update('settings',{target:$('#target').value.trim(),extra:$('#extra').value.split(','),hideSamples:$('#demo')?!$('#demo').checked:cfg.hideSamples,omitBodies:state.noBodies?cfg.omitBodies:$('#omit-bodies').checked})
     toast('Settings saved')
   })
   $('#copy-example').onclick=async()=>{
@@ -340,6 +343,10 @@ function replay(e) {
     ${e.request.omitted?'<div class="notice">Original body omitted. Supply the request body to replay.</div>':''}
     ${e.url.includes('REDACTED')||e.request.body.includes('REDACTED')?'<div class="notice">Replace or remove redacted query and body values first.</div>':''}
     ${state.paused?'<div class="notice">Capture is paused. Explicit replays are still saved.</div>':''}
+    <div id="review" class="notice" hidden>
+      <div id="review-text"></div>
+      <label id="approve-row"><input type="checkbox" id="approve"> I verified the method, destination, headers and body.</label>
+    </div>
   `,icon('play')+'Send replay',async()=>{
     const headers=Object.create(null)
     for (const line of $('#replay-headers').value.split('\n')) {
@@ -348,11 +355,31 @@ function replay(e) {
       if(colon<1 || !/^[!#$%&'*+.^_|~0-9a-z-]+$/i.test(name)) throw new Error('Enter one header per line using Name: value.')
       ;(headers[name] ||= []).push(line.slice(colon+1).trim())
     }
-    const result=await api('replay',{id:e.id,url:$('#replay-url').value.trim(),method:$('#verb').value,headers,body:$('#replay-body').value})
+    const result=await api('replay',{id:e.id,url:$('#replay-url').value.trim(),method:$('#verb').value,headers,body:$('#replay-body').value,confirmed:$('#approve').checked})
     await refresh(true)
     navigate('replays',result.id)
     toast('Replay complete · HTTP '+result.status)
   })
+  function checkReplay() {
+    const verb=$('#verb').value
+    let dest
+    try {dest=new URL($('#replay-url').value)} catch {}
+    const different=dest?.origin!==new URL(e.url).origin
+    const review=different||!['GET','HEAD','OPTIONS'].includes(verb)
+    const blocked=review && state.safeReplay
+    const confirm=review && !blocked && !e.demo
+    $('#review').hidden=!blocked&&!confirm
+    $('#approve-row').hidden=!confirm
+    $('#approve').checked=false
+    $('#approve').required=confirm
+    $('#submit').disabled=blocked
+    $('#review-text').textContent=blocked
+      ? 'Safe replay allows GET, HEAD and OPTIONS on the original origin only.'
+      : different ? 'The destination changed. Check that you intend to share this request with '+(dest?.host||'the new host')+'.'
+      : verb+' can modify data on '+dest.host+'.'
+  }
+  for (const field of ['verb','replay-url','replay-headers','replay-body']) $('#'+field).oninput=checkReplay
+  checkReplay()
 }
 
 function choosePair() {

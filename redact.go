@@ -265,6 +265,7 @@ type tap struct {
 	data   []byte
 	n      int64
 	failed bool
+	omit   bool
 }
 
 func (t *tap) Read(p []byte) (int, error) {
@@ -272,7 +273,7 @@ func (t *tap) Read(p []byte) (int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.n += int64(n)
-	if t.n <= maxBody {
+	if !t.omit && t.n <= maxBody {
 		t.data = append(t.data, p[:n]...)
 	} else {
 		t.data = nil
@@ -292,6 +293,8 @@ func (r *redactor) message(h http.Header, proto string, t *tap) message {
 	defer t.mu.Unlock()
 	m.Size = t.n
 	switch {
+	case t.omit && t.n > 0:
+		m.Omitted = "Body recording disabled"
 	case t.failed:
 		m.Omitted = "Incomplete body"
 	case t.n > maxBody:

@@ -16,9 +16,10 @@ import (
 const sampleOrigin = "http://api.ghost.test"
 
 type app struct {
-	history           *history
-	transport         http.RoundTripper
-	proxyAddr, uiAddr string
+	history              *history
+	transport            http.RoundTripper
+	proxyAddr, uiAddr    string
+	noBodies, safeReplay bool
 }
 
 func newApp(h *history, proxy, ui string) *app {
@@ -39,7 +40,7 @@ func newApp(h *history, proxy, ui string) *app {
 		}
 		return conn, nil
 	}
-	return &app{h, t, proxy, ui}
+	return &app{history: h, transport: t, proxyAddr: proxy, uiAddr: ui}
 }
 
 func validateURL(raw string) (*url.URL, error) {
@@ -81,13 +82,20 @@ func (a *app) proxy(w http.ResponseWriter, r *http.Request) {
 
 func (a *app) forward(w http.ResponseWriter, req *http.Request, dest *url.URL, cfg settings, record bool, parent *entry) *entry {
 	start := time.Now()
-	req = req.Clone(req.Context())
+	trace := observation{start: start}
+	ctx := req.Context()
+	if record {
+		ctx = trace.context(ctx)
+	}
+	req = req.Clone(ctx)
+	omit := cfg.OmitBodies || a.noBodies
+	failure := ""
 	var incoming, outgoing *tap
 	var responseHeaders http.Header
 	proto := "HTTP/1.1"
 	status := http.StatusBadGateway
 	if record && req.Body != nil && req.Body != http.NoBody {
-		incoming = &tap{ReadCloser: req.Body}
+		incoming = &tap{ReadCloser: req.Body, omit: omit}
 		req.Body = incoming
 	}
 	transport := a.transport
@@ -111,26 +119,28 @@ func (a *app) forward(w http.ResponseWriter, req *http.Request, dest *url.URL, c
 				status = resp.StatusCode
 				proto = resp.Proto
 				responseHeaders = resp.Header.Clone()
-				outgoing = &tap{ReadCloser: resp.Body}
+				outgoing = &tap{ReadCloser: resp.Body, omit: omit}
 				resp.Body = outgoing
 			}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			// Upstream errors can include URLs, credentials and DNS details.
-			const msg = "GhostHTTP could not reach the upstream API. Check its address and TLS configuration.\n"
+			failure = failureReason(err)
+			msg := "GhostHTTP: " + failure + ".\n"
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.WriteHeader(502)
 			io.WriteString(w, msg)
 			responseHeaders = w.Header().Clone()
-			outgoing = &tap{data: []byte(msg), n: int64(len(msg))}
+			outgoing = &tap{data: []byte(msg), n: int64(len(msg)), omit: omit}
 		},
 	}
 	rp.ServeHTTP(w, req)
 	if !record {
 		return nil
 	}
-	elapsed := float64(time.Since(start).Microseconds()) / 1000
+	end := time.Now()
+	elapsed := float64(end.Sub(start).Microseconds()) / 1000
 	red := newRedactor(cfg.Extra)
 	e := &entry{metadata: metadata{
 		ID: newID(), Started: start.UTC(), Method: req.Method, URL: red.address(dest), Status: status, Duration: elapsed,
@@ -147,6 +157,9 @@ func (a *app) forward(w http.ResponseWriter, req *http.Request, dest *url.URL, c
 	e.Response = red.message(responseHeaders, proto, outgoing)
 	e.Size = e.Response.Size
 	e.Redactions = red.count
+	e.Failure = failure
+	e.Timings = trace.phases(end)
+	e.correlate()
 	a.history.add(e)
 	return e
 }
@@ -158,11 +171,12 @@ func (s sink) WriteHeader(int)             {}
 func (s sink) Write(b []byte) (int, error) { return len(b), nil }
 
 type replayInput struct {
-	ID      string      `json:"id"`
-	URL     string      `json:"url"`
-	Method  string      `json:"method"`
-	Headers http.Header `json:"headers"`
-	Body    string      `json:"body"`
+	ID        string      `json:"id"`
+	URL       string      `json:"url"`
+	Method    string      `json:"method"`
+	Headers   http.Header `json:"headers"`
+	Body      string      `json:"body"`
+	Confirmed bool        `json:"confirmed"`
 }
 
 func (a *app) replay(ctx context.Context, in replayInput) (*entry, error) {
@@ -185,6 +199,23 @@ func (a *app) replay(ctx context.Context, in replayInput) (*entry, error) {
 	}
 	if in.Method == "" || strings.EqualFold(in.Method, "CONNECT") {
 		return nil, errors.New("invalid replay method")
+	}
+	original, err := validateURL(parent.URL)
+	if err != nil {
+		return nil, err
+	}
+	crossOrigin := dest.Scheme != original.Scheme || !strings.EqualFold(dest.Host, original.Host)
+	mutation := in.Method != "GET" && in.Method != "HEAD" && in.Method != "OPTIONS"
+	if mutation || crossOrigin {
+		if a.safeReplay {
+			return nil, errors.New("safe replay only allows GET, HEAD or OPTIONS on the original origin")
+		}
+		if !parent.Demo && !in.Confirmed {
+			return nil, errors.New("confirm the method and destination before sending")
+		}
+	}
+	if parent.Request.Omitted != "" && in.Body == "" {
+		return nil, errors.New("supply the omitted request body before replaying")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()

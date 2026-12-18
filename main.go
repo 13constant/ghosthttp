@@ -25,6 +25,8 @@ import (
 //go:embed web/*
 var web embed.FS
 
+var version = "dev"
+
 func respond(w http.ResponseWriter, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	json.NewEncoder(w).Encode(value)
@@ -53,7 +55,8 @@ func (a *app) state(w http.ResponseWriter, r *http.Request) {
 	for i, e := range list {
 		records[i] = e.metadata
 	}
-	info := object{"revision": h.revision, "entries": records, "settings": h.cfg, "paused": h.paused, "proxy": a.proxyAddr, "warning": h.warning, "defaults": defaults, "hasReal": len(h.records) > 0}
+	info := object{"revision": h.revision, "entries": records, "settings": h.cfg, "paused": h.paused, "proxy": a.proxyAddr, "warning": h.warning, "defaults": defaults, "hasReal": len(h.records) > 0,
+		"version": version, "noBodies": a.noBodies, "safeReplay": a.safeReplay}
 	h.mu.RUnlock()
 	respond(w, info)
 }
@@ -214,7 +217,14 @@ func main() {
 	proxy := flag.Int("proxy", 8080, "HTTP proxy port (0 for a free port)")
 	target := flag.String("target", "", "set and save an HTTP(S) reverse proxy target")
 	noOpen := flag.Bool("no-open", false, "do not launch a browser")
+	noBodies := flag.Bool("no-bodies", false, "never retain captured request or response bodies")
+	safeReplay := flag.Bool("safe-replay", false, "allow replays only for GET, HEAD, and OPTIONS on the original origin")
+	showVersion := flag.Bool("version", false, "print build version and platform")
 	flag.Parse()
+	if *showVersion {
+		fmt.Printf("GhostHTTP %s %s/%s\n", version, runtime.GOOS, runtime.GOARCH)
+		return
+	}
 	dashboardListener, proxyListener := listen(*ui), listen(*proxy)
 	h, err := openHistory(*dir)
 	if err != nil {
@@ -232,6 +242,7 @@ func main() {
 		}
 	}
 	a := newApp(h, proxyListener.Addr().String(), dashboardListener.Addr().String())
+	a.noBodies, a.safeReplay = *noBodies, *safeReplay
 	fmt.Printf("GhostHTTP\nDashboard  http://%s\nProxy      http://%s\nHistory    %s\nPress Ctrl+C to stop.\n", a.uiAddr, a.proxyAddr, *dir)
 	uiServer := &http.Server{Handler: a.dashboard(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
 	proxyServer := &http.Server{Handler: http.HandlerFunc(a.proxy), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}

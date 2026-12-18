@@ -50,9 +50,13 @@ func harEntry(e *entry) object {
 		"headers": pairs(r.Headers), "redirectURL": r.Headers.Get("Location"), "cookies": []object{},
 		"content": content, "headersSize": -1, "bodySize": r.Size,
 	}
+	phases := object{"send": 0, "wait": e.Duration, "receive": 0}
+	if t := e.Timings; t != nil {
+		phases = object{"blocked": t.Acquire, "send": t.Send, "wait": t.Wait, "receive": t.Receive}
+	}
 	return object{
 		"startedDateTime": e.Started, "time": e.Duration, "request": req, "response": resp,
-		"cache": object{}, "timings": object{"send": 0, "wait": e.Duration, "receive": 0},
+		"cache": object{}, "timings": phases,
 		"_ghostId": e.ID, "_replayOf": e.Parent, "_redactions": e.Redactions,
 	}
 }

@@ -30,6 +30,9 @@ type metadata struct {
 	Starred    bool      `json:"starred"`
 	Parent     string    `json:"parent,omitempty"`
 	Demo       bool      `json:"demo,omitempty"`
+	TraceID    string    `json:"traceId,omitempty"`
+	RequestID  string    `json:"requestId,omitempty"`
+	Failure    string    `json:"failure,omitempty"`
 }
 
 type message struct {
@@ -42,8 +45,9 @@ type message struct {
 
 type entry struct {
 	metadata
-	Request  message `json:"request"`
-	Response message `json:"response"`
+	Request  message  `json:"request"`
+	Response message  `json:"response"`
+	Timings  *timings `json:"timings,omitempty"`
 	bytes    int
 }
 
@@ -51,6 +55,7 @@ type settings struct {
 	Target      string   `json:"target"`
 	Extra       []string `json:"extra"`
 	HideSamples bool     `json:"hideSamples"`
+	OmitBodies  bool     `json:"omitBodies"`
 }
 
 type history struct {
@@ -77,7 +82,7 @@ func openHistory(dir string) (*history, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	h := &history{dir: dir, revision: 1, samples: sampleEntries()}
+	h := &history{dir: dir, revision: uint64(time.Now().UnixMilli()), samples: sampleEntries()}
 	if b, err := os.ReadFile(filepath.Join(dir, "settings.json")); err == nil {
 		if err := json.Unmarshal(b, &h.cfg); err != nil {
 			return nil, fmt.Errorf("settings: %w", err)
@@ -92,7 +97,7 @@ func openHistory(dir string) (*history, error) {
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		var e entry
-		if err != nil || json.Unmarshal(b, &e) != nil || filepath.Base(f) != "capture-"+e.ID+".json" || e.Demo {
+		if err != nil || json.Unmarshal(b, &e) != nil || !validRecord(&e) || filepath.Base(f) != "capture-"+e.ID+".json" {
 			h.warning = "Some history files could not be loaded."
 			continue
 		}
@@ -103,6 +108,15 @@ func openHistory(dir string) (*history, error) {
 	slices.SortFunc(h.records, func(a, b *entry) int { return b.Started.Compare(a.Started) })
 	h.trim()
 	return h, nil
+}
+
+func validRecord(e *entry) bool {
+	if e.Demo || len(e.ID) != 24 {
+		return false
+	}
+	_, err := hex.DecodeString(e.ID)
+	_, urlErr := validateURL(e.URL)
+	return err == nil && urlErr == nil
 }
 
 func (h *history) persist(name string, value any) (int, error) {

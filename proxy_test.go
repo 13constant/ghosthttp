@@ -92,6 +92,7 @@ func TestCaptureReplayExportAndPersistence(t *testing.T) {
 	dashboardCall(t, a, "POST", "/api/replay", data, 400)
 	data.URL = upstream.URL + "/base/v2/users"
 	data.Body = "{}"
+	data.Confirmed = true
 	data.Headers = http.Header{"Authorization": {"Bearer secret-replay"}}
 	replayed := dashboardCall(t, a, "POST", "/api/replay", data, 200)
 	var next entry
