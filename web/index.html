@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>GhostHTTP</title>
+  <link rel="icon" href="/ghost.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><img src="/ghost.svg" width="34" height="34" alt="">GhostHTTP</div>
+    <nav aria-label="Main">
+      <button data-nav="traffic" class="active"><i data-icon="activity"></i>Traffic</button>
+      <button data-nav="replays"><i data-icon="history"></i>Replays</button>
+      <button data-nav="compare"><i data-icon="compare"></i>Compare</button>
+    </nav>
+    <div class="spacer"></div>
+    <div class="address">
+      <button id="connection" title="Configure proxy"><span class="dot"></span><span id="address">Connecting</span></button>
+      <button class="icon" id="copy-address" aria-label="Copy proxy URL" title="Copy proxy URL"><i data-icon="copy"></i></button>
+    </div>
+    <button class="icon gear" id="settings" aria-label="Proxy settings" title="Proxy settings"><i data-icon="settings"></i></button>
+    <button class="primary" id="pause" disabled><i data-icon="pause"></i>Pause capture</button>
+  </header>
+
+  <main>
+    <div id="warning" hidden role="alert"></div>
+    <section id="stats" aria-label="Traffic overview"></section>
+    <div id="workspace">
+      <section class="panel log">
+        <div class="log-heading">
+          <h1 id="heading">Traffic log</h1>
+          <button id="samples" title="Hide sample data" hidden>Sample data<i data-icon="x"></i></button>
+          <div class="spacer"></div>
+          <button class="secondary" id="export" title="Export filtered traffic"><i data-icon="download"></i>Export HAR</button>
+          <button class="icon" id="clear" aria-label="Clear history" title="Clear history"><i data-icon="trash"></i></button>
+        </div>
+        <div class="filters">
+          <label class="search"><i data-icon="search"></i><input type="search" id="search" aria-label="Search requests" placeholder="Search requests…"><kbd>/</kbd></label>
+          <label class="select"><select id="method" aria-label="Filter by method"><option value="">Method</option></select><i data-icon="chevronDown"></i></label>
+          <label class="select"><select id="status" aria-label="Filter by status">
+            <option value="">Status</option>
+            <option value="1">1xx</option><option value="2">2xx</option><option value="3">3xx</option><option value="4">4xx</option><option value="5">5xx</option>
+          </select><i data-icon="chevronDown"></i></label>
+          <button id="favorites" class="secondary icon" title="Show starred requests" aria-label="Show starred requests" aria-pressed="false"><i data-icon="star"></i></button>
+        </div>
+        <div class="grid-row columns">
+          <span></span><button data-sort="method">Method</button><button data-sort="url">Endpoint</button>
+          <button data-sort="status">Status</button><button data-sort="duration">Time</button><button data-sort="size">Size</button>
+        </div>
+        <div id="rows"></div>
+        <footer id="pagination"></footer>
+      </section>
+      <section class="panel inspector" id="inspector" aria-label="Interaction inspector"></section>
+    </div>
+    <section class="panel" id="comparison" hidden></section>
+  </main>
+  <dialog id="modal" aria-labelledby="dialog-title"></dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

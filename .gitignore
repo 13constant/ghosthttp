@@ -1,0 +1,7 @@
+/ghosthttp
+/*.exe
+/GhostHTTP-windows-amd64.zip
+/var/
+/.test-*
+/dist/
+*.har
